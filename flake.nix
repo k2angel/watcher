@@ -13,17 +13,48 @@
       system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-        nodejs = pkgs.nodejs_25;
-        npmRoot = ./.;
+
+        nodeModules = pkgs.importNpmLock.buildNodeModules {
+          nodejs = pkgs.nodejs;
+          npmRoot = ./.;
+        };
       in
       {
         devShells.default = pkgs.mkShell {
-          packages = [
+          npmDeps = nodeModules;
+
+          packages = with pkgs; [
             nodejs
-            pkgs.importNpmLock.hooks.linkNodeModulesHook
+            importNpmLock.hooks.linkNodeModulesHook
           ];
-          npmDeps = pkgs.importNpmLock.buildNodeModules {
-            inherit nodejs npmRoot;
+        };
+
+        packages.dockerImage = pkgs.dockerTools.buildImage {
+          name = "ghcr.io/k2angel/watcher";
+          tag = "latest";
+          created = "now";
+
+          runAsRoot = ''
+            mkdir /app
+
+            cp -r ${./src} /app/src
+            cp -r ${nodeModules}/node_modules /app/node_modules
+          '';
+
+          config = {
+            WorkingDir = "/app";
+            Env = [ "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt" ];
+
+            Cmd = [
+              "${pkgs.dumb-init}/bin/dumb-init"
+              "${pkgs.nodejs}/bin/node"
+              "src/index.js"
+            ];
+
+            Volumes = {
+              "/app/config.json" = { };
+              "/app/attachments" = { };
+            };
           };
         };
       }
