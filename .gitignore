@@ -1,7 +1,9 @@
 .direnv
 attachments
 node_modules
+dist
 
 config.json
 deleteCommands.js
 test.js
+result

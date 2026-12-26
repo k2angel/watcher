@@ -10,7 +10,9 @@ export const data = new SlashCommandBuilder()
       .setRequired(true),
   );
 
-export async function execute(interaction) {
+export async function execute(
+  interaction: import("discord.js").ChatInputCommandInteraction,
+) {
   const input = interaction.options.getString("input");
   await interaction.reply(`${input}`);
 }

@@ -1,21 +1,29 @@
-import fs from "node:fs";
 import path from "node:path";
 
-import { version, APIVersion } from "discord.js";
-import { Client, Events, GatewayIntentBits, Partials } from "discord.js";
-import { Collection, MessageFlags, ActivityType } from "discord.js";
-
 import {
-  embedTemplate,
+  ActivityType,
+  Client,
+  Collection,
+  Events,
+  GatewayIntentBits,
+  MessageFlags,
+  Partials,
+  version,
+  APIVersion,
+} from "discord.js";
+
+import { loadCommands, type Command } from "./command-loader.js";
+import { attachmentsPath, syncMessageMedia } from "./media.js";
+import {
   download,
-  getTwitterMediaURLs,
-  getVxtwitterUrls,
-  updateTimestamp,
+  embedTemplate,
+  isSendableChannel,
 } from "./utils.js";
 import { config, pkg } from "./vars.js";
 
-const attachmentsPath = path.join(process.cwd(), "attachments");
-if (!fs.existsSync(attachmentsPath)) fs.mkdirSync(attachmentsPath);
+interface WatcherClient extends Client {
+  commands: Collection<string, Command>;
+}
 
 const client = new Client({
   intents: [
@@ -31,41 +39,26 @@ const client = new Client({
     Partials.Message,
     Partials.Reaction,
   ],
-});
+}) as WatcherClient;
 
 client.commands = new Collection();
 
-const foldersPath = path.join(process.cwd(), "src", "commands");
-const commandFolders = fs.readdirSync(foldersPath);
-
-for (const folder of commandFolders) {
-  const commandsPath = path.join(foldersPath, folder);
-  const commandFiles = fs
-    .readdirSync(commandsPath)
-    .filter((file) => file.endsWith(".js"));
-
-  for (const file of commandFiles) {
-    const filePath = path.join(commandsPath, file);
-    const command = await import(`file://${filePath}`);
-    // Set a new item in the Collection with the key as the command name and the value as the exported module
-    if ("data" in command && "execute" in command) {
-      client.commands.set(command.data.name, command);
-    } else {
-      console.log(
-        `[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`,
-      );
-    }
-  }
+for (const command of await loadCommands()) {
+  client.commands.set(command.data.name, command);
 }
 
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Ready! Logged in as ${readyClient.user.tag}`);
   const channel = readyClient.channels.cache.get(config.adminChannel);
   const message = `${pkg.name} v${pkg.version} has launched`;
-  channel.send(message);
-  console.log(
-    `${channel.id} @${readyClient.user.tag}(${readyClient.user.id}) > ${message}`,
-  );
+  if (isSendableChannel(channel)) {
+    channel.send(message);
+    console.log(
+      `${channel.id} @${readyClient.user.tag}(${readyClient.user.id}) > ${message}`,
+    );
+  } else {
+    console.error(`admin channel ${config.adminChannel} is not sendable`);
+  }
   readyClient.user.setActivity("discord.js", { type: ActivityType.Playing });
   console.log("set activity > discord.js Playing...");
   console.log(
@@ -84,7 +77,7 @@ client.once(Events.ClientReady, (readyClient) => {
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
   console.log(interaction);
-  const command = interaction.client.commands.get(interaction.commandName);
+  const command = client.commands.get(interaction.commandName);
 
   if (!command) {
     console.error(`No command matching ${interaction.commandName} was found.`);
@@ -115,6 +108,11 @@ client.on(Events.UserUpdate, async (oldUser, newUser) => {
   const channelId = config.profile.sendChannel || config.adminChannel;
   const channel = client.channels.cache.get(channelId);
 
+  if (!isSendableChannel(channel)) {
+    console.error(`profile send channel ${channelId} is not sendable`);
+    return;
+  }
+
   if (config.profile.username && oldUser.username != newUser.username) {
     console.log(
       `updated username > @${oldUser.username} to @${newUser.username}`,
@@ -135,7 +133,7 @@ client.on(Events.UserUpdate, async (oldUser, newUser) => {
 
     if (config.debug) console.log(embed);
     console.log(
-      `${channel.id} @${client.user.tag}(${client.user.id}) > [EMBED]`,
+      `${channel.id} @${client.user?.tag}(${client.user?.id}) > [EMBED]`,
     );
   }
 
@@ -162,7 +160,7 @@ client.on(Events.UserUpdate, async (oldUser, newUser) => {
 
     if (config.debug) console.log(embed);
     console.log(
-      `${channel.id} @${client.user.tag}(${client.user.id}) > [EMBED]`,
+      `${channel.id} @${client.user?.tag}(${client.user?.id}) > [EMBED]`,
     );
   }
 
@@ -178,7 +176,7 @@ client.on(Events.UserUpdate, async (oldUser, newUser) => {
 
     if (config.debug) console.log(embed);
     console.log(
-      `${channel.id} @${client.user.tag}(${client.user.id}) > [EMBED]`,
+      `${channel.id} @${client.user?.tag}(${client.user?.id}) > [EMBED]`,
     );
 
     if (newUser.avatar) {
@@ -192,6 +190,7 @@ client.on(Events.UserUpdate, async (oldUser, newUser) => {
 
 client.on(Events.MessageCreate, async (msg) => {
   if (msg.author.bot) return;
+  if (!msg.guild) return;
   if (
     !(
       config.guilds.includes(msg.guild.id) ||
@@ -205,45 +204,7 @@ client.on(Events.MessageCreate, async (msg) => {
     `${msg.channel.id} @${msg.author.username}(${msg.author.id}) > ${msg.content}`,
   );
 
-  const dir = path.join(attachmentsPath, msg.channel.id, msg.id);
-  const timestamp = msg.createdAt;
-  const attachments = msg.attachments;
-  attachments.forEach(async (attachment) => {
-    const dest = path.join(dir, attachment.name);
-    await download(attachment.url, dest);
-    await updateTimestamp(dest, timestamp);
-  });
-
-  if (msg.messageSnapshots) {
-    const snapshots = msg.messageSnapshots;
-    snapshots.forEach((snapshot) => {
-      const attachments = snapshot.attachments;
-      attachments.forEach(async (attachment) => {
-        const dest = path.join(dir, attachment.name);
-        await download(attachment.url, dest);
-        await updateTimestamp(dest, timestamp);
-      });
-    });
-  }
-
-  if (config.twitter.enable) {
-    const result = getVxtwitterUrls(msg.content);
-    if (!result.length) return;
-    result.forEach(async (vxtwitterUrl) => {
-      const mediaURLs = await getTwitterMediaURLs(vxtwitterUrl);
-      mediaURLs.forEach(async (mediaURL) => {
-        const url = new URL(mediaURL);
-        const urlPath = url.pathname;
-        const urlFormat = url.searchParams.get("format");
-        const fileName = urlFormat
-          ? `${path.basename(urlPath)}.${urlFormat}`
-          : path.basename(urlPath);
-        const dest = path.join(dir, fileName);
-        await download(mediaURL, dest);
-        await updateTimestamp(dest, timestamp);
-      });
-    });
-  }
+  await syncMessageMedia(msg, { skipExisting: true });
 });
 
 client.login(config.token);

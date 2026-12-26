@@ -18,6 +18,20 @@
           nodejs = pkgs.nodejs;
           npmRoot = ./.;
         };
+
+        dist = pkgs.buildNpmPackage {
+          pname = "watcher";
+          version = "1.1.5";
+          src = ./.;
+          npmDeps = pkgs.importNpmLock { npmRoot = ./.; };
+          npmConfigHook = pkgs.importNpmLock.npmConfigHook;
+          installPhase = ''
+            runHook preInstall
+            mkdir -p $out
+            cp -r dist $out/dist
+            runHook postInstall
+          '';
+        };
       in
       {
         devShells.default = pkgs.mkShell {
@@ -37,7 +51,8 @@
           runAsRoot = ''
             mkdir /app
 
-            cp -r ${./src} /app/src
+            cp -r ${dist}/dist /app/dist
+            cp ${./package.json} /app/package.json
             cp -r ${nodeModules}/node_modules /app/node_modules
           '';
 
@@ -48,7 +63,7 @@
             Cmd = [
               "${pkgs.dumb-init}/bin/dumb-init"
               "${pkgs.nodejs}/bin/node"
-              "src/index.js"
+              "dist/index.js"
             ];
 
             Volumes = {
