@@ -38,7 +38,7 @@ function loadConfig(): Config {
   };
 }
 
-const pkg = { name: "watcher", version: "1.1.5" } as const;
+const pkg = { name: "watcher", version: "1.2.0" } as const;
 
 const config = loadConfig();
 

@@ -21,7 +21,7 @@
 
         dist = pkgs.buildNpmPackage {
           pname = "watcher";
-          version = "1.1.5";
+          version = "1.2.0";
           src = ./.;
           npmDeps = pkgs.importNpmLock { npmRoot = ./.; };
           npmConfigHook = pkgs.importNpmLock.npmConfigHook;

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { stat, utimes } from "node:fs/promises";
+import { rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -12,6 +12,13 @@ export type DownloadOutcome = "downloaded" | "exists" | "too_large";
 
 export interface DownloadOptions {
   skipExisting?: boolean;
+  signal?: AbortSignal;
+}
+
+export function createAbortError(): Error {
+  const error = new Error("The operation was aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 export function embedTemplate(title: string): EmbedBuilder {
@@ -30,6 +37,8 @@ export async function download(
   dest: string,
   options: DownloadOptions = {},
 ): Promise<DownloadOutcome> {
+  if (options.signal?.aborted) throw createAbortError();
+
   if (options.skipExisting) {
     try {
       const existing = await stat(dest);
@@ -39,7 +48,9 @@ export async function download(
     }
   }
 
-  const res = await fetch(url);
+  if (options.signal?.aborted) throw createAbortError();
+
+  const res = await fetch(url, { signal: options.signal });
   if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.statusText}`);
 
   const contentLength = res.headers.get("Content-Length");
@@ -57,18 +68,30 @@ export async function download(
   if (!res.body) throw new Error(`Failed to fetch ${url}: empty body`);
 
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  await pipeline(
-    Readable.fromWeb(res.body as import("node:stream/web").ReadableStream),
-    fs.createWriteStream(dest),
-  );
+  try {
+    await pipeline(
+      Readable.fromWeb(res.body as import("node:stream/web").ReadableStream),
+      fs.createWriteStream(dest),
+      { signal: options.signal },
+    );
+  } catch (error) {
+    if (options.skipExisting) {
+      await rm(dest, { force: true }).catch(() => {});
+    }
+    throw error;
+  }
+
   const domain = new URL(url).hostname;
   const relativePath = path.relative(process.cwd(), dest);
   console.log(`saved > ${domain} to "${relativePath}"`);
   return "downloaded";
 }
 
-export async function getTwitterMediaURLs(url: string): Promise<string[]> {
-  const res = await fetch(url);
+export async function getTwitterMediaURLs(
+  url: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.statusText}`);
 
   const data = (await res.json()) as { mediaURLs?: unknown };

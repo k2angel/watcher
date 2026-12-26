@@ -5,3 +5,5 @@ services:
     volumes:
       - ./config.json:/app/config.json:ro
       - ./attachments:/app/attachments:rw
+    environment:
+      - TZ=${TZ:-UTC}

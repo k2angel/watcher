@@ -88,16 +88,33 @@ client.on(Events.InteractionCreate, async (interaction) => {
     await command.execute(interaction);
   } catch (error) {
     console.error(error);
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({
-        content: "There was an error while executing this command!",
-        flags: MessageFlags.Ephemeral,
-      });
-    } else {
-      await interaction.reply({
-        content: "There was an error while executing this command!",
-        flags: MessageFlags.Ephemeral,
-      });
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: unknown }).code
+        : undefined;
+    if (code === 10062 || code === 40060) {
+      console.error(
+        `Skipping interaction error response for ${interaction.id} (code ${code})`,
+      );
+      return;
+    }
+    try {
+      const content = "There was an error while executing this command!";
+      if (interaction.deferred) {
+        await interaction.editReply({ content });
+      } else if (interaction.replied) {
+        await interaction.followUp({
+          content,
+          flags: MessageFlags.Ephemeral,
+        });
+      } else {
+        await interaction.reply({
+          content,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+    } catch (responseError) {
+      console.error("Failed to send interaction error response:", responseError);
     }
   }
 });
